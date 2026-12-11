@@ -430,3 +430,36 @@ func TestAllOccurrences(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "alpha key=[REDACTED]", got)
 }
+
+func BenchmarkAllOccurrences(b *testing.B) {
+	for _, count := range []int{1, 32, 256} {
+		var input strings.Builder
+		for i := range count {
+			fmt.Fprintf(&input, "key=synthetic%06d\n", i)
+		}
+		for range 16 {
+			for i := range count {
+				fmt.Fprintf(&input, "copy synthetic%06d\n", i)
+			}
+		}
+		raw := input.String()
+		for _, all := range []bool{false, true} {
+			b.Run(fmt.Sprintf("values=%d/all=%t", count, all), func(b *testing.B) {
+				opts := []redact.Option{redact.WithConfig(&config.Config{Rules: []config.Rule{{ID: "key", Regex: `key=(synthetic[0-9]+)`}}}), redact.WithMaxDecodeDepth(0)}
+				if all {
+					opts = append(opts, redact.WithAllOccurrences())
+				}
+				r, err := redact.New(opts...)
+				require.NoError(b, err)
+				b.SetBytes(int64(len(raw)))
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := r.String(raw)
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
