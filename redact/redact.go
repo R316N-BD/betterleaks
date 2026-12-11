@@ -346,6 +346,10 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 		for i++; i < len(matches) && matches[i].Start < span.End; i++ {
 			span.End = max(span.End, matches[i].End)
 		}
+		spans = append(spans, span)
+		if !r.numbered {
+			continue
+		}
 		value := ""
 		for _, m := range matches[first:i] {
 			if m.Span != span {
@@ -361,10 +365,7 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 		if value == "" {
 			value = f.Raw[span.Start:span.End]
 		}
-		spans = append(spans, span)
-		if r.numbered {
-			keys = append(keys, hashValue(value))
-		}
+		keys = append(keys, hashValue(value))
 	}
 	return redaction{spans: spans, keys: keys}, nil
 }
@@ -376,12 +377,38 @@ func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue
 	seen := make(map[string]struct{})
 	var patterns []string
 	size := 0
+	literal := func(value string) error {
+		for start := 0; start < len(raw); {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			offset := strings.Index(raw[start:], value)
+			if offset < 0 {
+				break
+			}
+			pos := start + offset
+			matches = append(matches, scan.SpanValue{Span: scan.Span{Start: pos, End: pos + len(value)}, Value: value})
+			start = pos + 1
+		}
+		return ctx.Err()
+	}
 	flush := func() error {
 		if len(patterns) == 0 {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// Avoid building a dense automaton for small pattern sets.
+		if len(patterns) <= 4 {
+			for _, value := range patterns {
+				if err := literal(value); err != nil {
+					return err
+				}
+			}
+			patterns = patterns[:0]
+			size = 0
+			return nil
 		}
 		ahocorasick.Compile(patterns, false).Visit(raw, func(id, start, end int) bool {
 			if ctx.Err() != nil {
@@ -390,7 +417,7 @@ func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue
 			matches = append(matches, scan.SpanValue{Span: scan.Span{Start: start, End: end}, Value: patterns[id]})
 			return true
 		})
-		patterns = nil
+		patterns = patterns[:0]
 		size = 0
 		return ctx.Err()
 	}
@@ -407,17 +434,8 @@ func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue
 		}
 		seen[value] = struct{}{}
 		if len(value) > batchBytes {
-			for start := 0; start < len(raw); {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				offset := strings.Index(raw[start:], value)
-				if offset < 0 {
-					break
-				}
-				pos := start + offset
-				matches = append(matches, scan.SpanValue{Span: scan.Span{Start: pos, End: pos + len(value)}, Value: value})
-				start = pos + 1
+			if err := literal(value); err != nil {
+				return nil, err
 			}
 			continue
 		}
