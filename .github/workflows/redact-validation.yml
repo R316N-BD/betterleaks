@@ -1,0 +1,26 @@
+name: Redaction validation
+on:
+  push:
+    branches: [validate/redact-all-occurrences]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
+        with:
+          go-version-file: go.mod
+      - name: Formatting
+        run: |
+          files=$(gofmt -l redact/redact.go redact/stream.go redact/redact_test.go cmd/redact.go cmd/redact_test.go)
+          printf '%s\n' "$files"
+          test -z "$files"
+      - name: Regression tests
+        run: go test ./redact ./cmd -race -count=1
+      - name: Benchmarks
+        run: go test ./redact -run '^$' -bench '^BenchmarkAllOccurrences$' -benchmem -count=3
+      - name: Build
+        run: go build ./...
