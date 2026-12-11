@@ -36,6 +36,7 @@ type options struct {
 	maxDecodeDepth    int
 	replacement       string
 	minimumConfidence string
+	allOccurrences    bool
 	precompile        bool
 	logger            *slog.Logger
 }
@@ -114,6 +115,16 @@ func WithMinimumConfidence(value string) Option {
 	}}
 }
 
+// WithAllOccurrences also redacts exact copies of detected values in a complete
+// message. Streaming methods reject this option because earlier output cannot
+// be recalled. Encoded copies are not guaranteed to be found.
+func WithAllOccurrences() Option {
+	return Option{apply: func(o *options) error {
+		o.allOccurrences = true
+		return nil
+	}}
+}
+
 // WithPrecompile compiles detection and path regexes during construction
 // instead of on first use.
 func WithPrecompile() Option {
@@ -137,7 +148,8 @@ type Redactor struct {
 	scanner     *scan.Scanner
 	skip        sources.PrefilterFunc
 	replacement string
-	numbered    bool
+	numbered       bool
+	allOccurrences bool
 	workers     int
 }
 
@@ -196,6 +208,7 @@ func New(opts ...Option) (*Redactor, error) {
 		replacement: settings.replacement,
 		numbered:    strings.Contains(settings.replacement, "{n}"),
 		workers:     workers,
+		allOccurrences: settings.allOccurrences,
 	}, nil
 }
 
@@ -294,7 +307,7 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 	if r.skip != nil && r.skip(f.Attributes) {
 		return redaction{}, nil
 	}
-	if !r.numbered {
+	if !r.numbered && !r.allOccurrences {
 		spans, err := r.scanner.ScanSpans(ctx, f)
 		if err != nil || len(spans) == 0 {
 			return redaction{}, err
@@ -313,6 +326,29 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 	matches, err := r.scanner.ScanSpanValues(ctx, f)
 	if err != nil || len(matches) == 0 {
 		return redaction{}, err
+	}
+	if r.allOccurrences {
+		// Expand against original input, never against replacement text.
+		seen := make(map[string]bool)
+		for _, match := range matches {
+			value := match.Value
+			if value == "" || seen[value] {
+				continue
+			}
+			seen[value] = true
+			for start := 0; start < len(f.Raw); {
+				if err := ctx.Err(); err != nil {
+					return redaction{}, err
+				}
+				offset := strings.Index(f.Raw[start:], value)
+				if offset < 0 {
+					break
+				}
+				pos := start + offset
+				matches = append(matches, scan.SpanValue{Span: scan.Span{Start: pos, End: pos + len(value)}, Value: value})
+				start = pos + 1
+			}
+		}
 	}
 	slices.SortFunc(matches, func(a, b scan.SpanValue) int { return cmp.Compare(a.Start, b.Start) })
 	spans := make([]scan.Span, 0, len(matches))
