@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/betterleaks/betterleaks/v2/config"
+	"github.com/betterleaks/betterleaks/v2/internal/ahocorasick"
 	"github.com/betterleaks/betterleaks/v2/internal/limits"
 	"github.com/betterleaks/betterleaks/v2/regexp"
 	"github.com/betterleaks/betterleaks/v2/scan"
@@ -145,12 +146,12 @@ func WithLogger(logger *slog.Logger) Option {
 // Redactor replaces detected secret values in text and streams. It is safe for
 // concurrent use. Its zero value is not usable; construct one with [New].
 type Redactor struct {
-	scanner     *scan.Scanner
-	skip        sources.PrefilterFunc
-	replacement string
+	scanner        *scan.Scanner
+	skip           sources.PrefilterFunc
+	replacement    string
 	numbered       bool
 	allOccurrences bool
-	workers     int
+	workers        int
 }
 
 // New creates a Redactor using the embedded Betterleaks rules and Go's
@@ -203,11 +204,11 @@ func New(opts ...Option) (*Redactor, error) {
 		return nil, err
 	}
 	return &Redactor{
-		scanner:     s,
-		skip:        skip,
-		replacement: settings.replacement,
-		numbered:    strings.Contains(settings.replacement, "{n}"),
-		workers:     workers,
+		scanner:        s,
+		skip:           skip,
+		replacement:    settings.replacement,
+		numbered:       strings.Contains(settings.replacement, "{n}"),
+		workers:        workers,
 		allOccurrences: settings.allOccurrences,
 	}, nil
 }
@@ -328,31 +329,17 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 		return redaction{}, err
 	}
 	if r.allOccurrences {
-		// Expand against original input, never against replacement text.
-		seen := make(map[string]bool)
-		for _, match := range matches {
-			value := match.Value
-			if value == "" || seen[value] {
-				continue
-			}
-			seen[value] = true
-			for start := 0; start < len(f.Raw); {
-				if err := ctx.Err(); err != nil {
-					return redaction{}, err
-				}
-				offset := strings.Index(f.Raw[start:], value)
-				if offset < 0 {
-					break
-				}
-				pos := start + offset
-				matches = append(matches, scan.SpanValue{Span: scan.Span{Start: pos, End: pos + len(value)}, Value: value})
-				start = pos + 1
-			}
+		matches, err = expandOccurrences(ctx, f.Raw, matches)
+		if err != nil {
+			return redaction{}, err
 		}
 	}
 	slices.SortFunc(matches, func(a, b scan.SpanValue) int { return cmp.Compare(a.Start, b.Start) })
 	spans := make([]scan.Span, 0, len(matches))
-	keys := make([][sha256.Size]byte, 0, len(matches))
+	var keys [][sha256.Size]byte
+	if r.numbered {
+		keys = make([][sha256.Size]byte, 0, len(matches))
+	}
 	for i := 0; i < len(matches); {
 		first := i
 		span := matches[i].Span
@@ -375,9 +362,77 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 			value = f.Raw[span.Start:span.End]
 		}
 		spans = append(spans, span)
-		keys = append(keys, hashValue(value))
+		if r.numbered {
+			keys = append(keys, hashValue(value))
+		}
 	}
 	return redaction{spans: spans, keys: keys}, nil
+}
+
+// expandOccurrences uses bounded batches of exact, case-sensitive patterns.
+// Keep the DFA size bounded; unusually long values use a literal search.
+func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue) ([]scan.SpanValue, error) {
+	const batchBytes = 8192
+	seen := make(map[string]struct{})
+	var patterns []string
+	size := 0
+	flush := func() error {
+		if len(patterns) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ahocorasick.Compile(patterns, false).Visit(raw, func(id, start, end int) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			matches = append(matches, scan.SpanValue{Span: scan.Span{Start: start, End: end}, Value: patterns[id]})
+			return true
+		})
+		patterns = nil
+		size = 0
+		return ctx.Err()
+	}
+	for _, match := range matches {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		value := match.Value
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		if len(value) > batchBytes {
+			for start := 0; start < len(raw); {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				offset := strings.Index(raw[start:], value)
+				if offset < 0 {
+					break
+				}
+				pos := start + offset
+				matches = append(matches, scan.SpanValue{Span: scan.Span{Start: pos, End: pos + len(value)}, Value: value})
+				start = pos + 1
+			}
+			continue
+		}
+		if size+len(value) > batchBytes {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
+		patterns = append(patterns, value)
+		size += len(value)
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return matches, ctx.Err()
 }
 
 func hashValue(s string) [sha256.Size]byte {
