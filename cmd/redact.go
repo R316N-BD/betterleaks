@@ -19,6 +19,7 @@ import (
 type RedactCmd struct {
 	File           string   `arg:"" optional:"" help:"Input file (defaults to stdin; use '-' for stdin)."`
 	Whole          bool     `help:"Buffer the whole input to match secrets across scanner fragment boundaries."`
+	AllOccurrences bool     `name:"all-occurrences" help:"Redact exact copies of detected values (requires --whole)."`
 	LineBuffered   bool     `name:"line-buffered" help:"Scan each line independently and write completed lines in input order."`
 	Jobs           int      `short:"j" help:"Detection concurrency (0 = 4 * GOMAXPROCS)."`
 	MaxDecodeDepth int      `name:"max-decode-depth" default:"${max_decode_depth}" help:"Allow recursive decoding up to this depth (0 disables decoding)."`
@@ -32,6 +33,9 @@ type RedactCmd struct {
 func (c *RedactCmd) Validate() error {
 	if c.Whole && c.LineBuffered {
 		return errors.New("--whole and --line-buffered cannot be combined")
+	}
+	if c.AllOccurrences && !c.Whole {
+		return errors.New("--all-occurrences requires --whole")
 	}
 	if c.Jobs < 0 {
 		return errors.New("--jobs must be non-negative")
@@ -70,7 +74,7 @@ func (c *RedactCmd) Run(cli *CLI, rt *commandRuntime) error {
 		}
 	}
 	workers := limits.DetectionWorkers(c.Jobs)
-	r, err := redact.New(
+	opts := []redact.Option{
 		redact.WithConfig(resolved.cfg),
 		redact.WithRegexEngine(rt.regexEngine()),
 		redact.WithWorkers(workers),
@@ -78,7 +82,11 @@ func (c *RedactCmd) Run(cli *CLI, rt *commandRuntime) error {
 		redact.WithReplacement(c.Replacement),
 		redact.WithMinimumConfidence(c.Confidence),
 		redact.WithLogger(rt.Logger()),
-	)
+	}
+	if c.AllOccurrences {
+		opts = append(opts, redact.WithAllOccurrences())
+	}
+	r, err := redact.New(opts...)
 	if err != nil {
 		return err
 	}
