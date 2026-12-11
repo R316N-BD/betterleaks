@@ -16,6 +16,8 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Preserve repository line endings
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
         with:
