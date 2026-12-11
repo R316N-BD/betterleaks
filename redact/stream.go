@@ -31,6 +31,9 @@ func (r *Redactor) RedactSource(ctx context.Context, dst io.Writer, src sources.
 	if r == nil || r.scanner == nil {
 		return errors.New("redactor must be constructed with New")
 	}
+	if r.allOccurrences {
+		return errors.New("redact: all occurrences requires a complete message")
+	}
 	if dst == nil {
 		return errors.New("redact: destination writer is nil")
 	}
