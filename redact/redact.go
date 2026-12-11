@@ -373,6 +373,10 @@ func (r *Redactor) detectSpans(ctx context.Context, f sources.Fragment) (redacti
 // expandOccurrences uses bounded batches of exact, case-sensitive patterns.
 // Keep the DFA size bounded; unusually long values use a literal search.
 func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue) ([]scan.SpanValue, error) {
+	return expandOccurrencesThreshold(ctx, raw, matches, 4)
+}
+
+func expandOccurrencesThreshold(ctx context.Context, raw string, matches []scan.SpanValue, threshold int) ([]scan.SpanValue, error) {
 	const batchBytes = 8192
 	seen := make(map[string]struct{})
 	var patterns []string
@@ -400,7 +404,7 @@ func expandOccurrences(ctx context.Context, raw string, matches []scan.SpanValue
 			return err
 		}
 		// Avoid building a dense automaton for small pattern sets.
-		if len(patterns) <= 4 {
+		if len(patterns) <= threshold {
 			for _, value := range patterns {
 				if err := literal(value); err != nil {
 					return err
