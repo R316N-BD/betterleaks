@@ -36,23 +36,7 @@ jobs:
         run: go test ./redact -run '^$' -bench '^BenchmarkAllOccurrences$' -benchmem -count=3
       - name: Controlled matcher benchmarks
         if: matrix.platform == 'ubuntu-latest'
-        run: go test ./redact -run '^
-        run: go build ./...
-      - name: Generated config
-        run: go generate ./rules && git diff --exit-code config/betterleaks.toml
-      - name: Validate config
-        run: |
-          go run . config check config/betterleaks.toml
-          go run . --regex-engine stdlib config check config/betterleaks.toml
- -bench '^BenchmarkControlledOccurrences
-        run: go build ./...
-      - name: Generated config
-        run: go generate ./rules && git diff --exit-code config/betterleaks.toml
-      - name: Validate config
-        run: |
-          go run . config check config/betterleaks.toml
-          go run . --regex-engine stdlib config check config/betterleaks.toml
- -benchmem -benchtime=1s -count=10 -cpu=1
+        run: go test ./redact -run '^$' -bench '^BenchmarkControlledOccurrences$' -benchmem -benchtime=1s -count=10 -cpu=1
       - name: Build
         run: go build ./...
       - name: Generated config
