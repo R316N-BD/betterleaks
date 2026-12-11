@@ -397,3 +397,33 @@ func BenchmarkStringNumbered(b *testing.B) {
 		})
 	}
 }
+
+func TestAllOccurrences(t *testing.T) {
+	cfg := &config.Config{Rules: []config.Rule{{ID: "key", Regex: `key=([a-z]+)`, ValueGroup: 1}}}
+	for _, tc := range []struct {
+		name, input, replacement, want string
+	}{
+		{"before and after", "alpha key=alpha alpha", "[{n}]", "[1] key=[1] [1]"},
+		{"distinct", "bravo key=alpha key=bravo alpha", "[{n}]", "[1] key=[2] key=[1] [2]"},
+		{"overlap", "key=aba ababa", "*", "key=* *"},
+		{"empty replacement", "alpha key=alpha", "", " key="},
+		{"no match", "alpha", "*", "alpha"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := redact.New(redact.WithConfig(cfg), redact.WithAllOccurrences(), redact.WithReplacement(tc.replacement))
+			require.NoError(t, err)
+			got, err := r.String(tc.input)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			b, err := r.Bytes([]byte(tc.input))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(b))
+			require.Error(t, r.Redact(t.Context(), io.Discard, strings.NewReader(tc.input)))
+		})
+	}
+	r, err := redact.New(redact.WithConfig(cfg))
+	require.NoError(t, err)
+	got, err := r.String("alpha key=alpha")
+	require.NoError(t, err)
+	require.Equal(t, "alpha key=[REDACTED]", got)
+}
