@@ -411,6 +411,7 @@ func TestAllOccurrences(t *testing.T) {
 		{"case sensitive", "ALPHA key=alpha alpha", "*", "ALPHA key=* *"},
 		{"literal replacement", "key=alpha alpha", "alpha", "key=alpha alpha"},
 		{"adjacent", "key=aba abaaba", "*", "key=* **"},
+		{"multi-pattern", "alpha bravo charlie delta echo key=alpha key=bravo key=charlie key=delta key=echo", "*", "* * * * * key=* key=* key=* key=* key=*"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := redact.New(redact.WithConfig(cfg), redact.WithAllOccurrences(), redact.WithReplacement(tc.replacement))
@@ -432,7 +433,7 @@ func TestAllOccurrences(t *testing.T) {
 }
 
 func BenchmarkAllOccurrences(b *testing.B) {
-	for _, count := range []int{1, 32, 256} {
+	for _, count := range []int{1, 4, 5, 32, 256} {
 		var input strings.Builder
 		for i := range count {
 			fmt.Fprintf(&input, "key=synthetic%06d\n", i)
@@ -445,7 +446,7 @@ func BenchmarkAllOccurrences(b *testing.B) {
 		raw := input.String()
 		for _, all := range []bool{false, true} {
 			b.Run(fmt.Sprintf("values=%d/all=%t", count, all), func(b *testing.B) {
-				opts := []redact.Option{redact.WithConfig(&config.Config{Rules: []config.Rule{{ID: "key", Regex: `key=(synthetic[0-9]+)`}}}), redact.WithMaxDecodeDepth(0)}
+				opts := []redact.Option{redact.WithConfig(&config.Config{Rules: []config.Rule{{ID: "key", Regex: `key=(synthetic[0-9]+)`, ValueGroup: 1}}}), redact.WithMaxDecodeDepth(0)}
 				if all {
 					opts = append(opts, redact.WithAllOccurrences())
 				}
