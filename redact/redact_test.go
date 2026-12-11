@@ -408,6 +408,9 @@ func TestAllOccurrences(t *testing.T) {
 		{"overlap", "key=aba ababa", "*", "key=* *"},
 		{"empty replacement", "alpha key=alpha", "", " key="},
 		{"no match", "alpha", "*", "alpha"},
+		{"case sensitive", "ALPHA key=alpha alpha", "*", "ALPHA key=* *"},
+		{"literal replacement", "key=alpha alpha", "alpha", "key=alpha alpha"},
+		{"adjacent", "key=aba abaaba", "*", "key=* **"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := redact.New(redact.WithConfig(cfg), redact.WithAllOccurrences(), redact.WithReplacement(tc.replacement))
