@@ -257,3 +257,20 @@ func TestRedactShortWriteFailsAllModes(t *testing.T) {
 		require.ErrorIs(t, cli.Execute(), io.ErrShortWrite, "args: %v", args)
 	}
 }
+
+func TestRedactAllOccurrences(t *testing.T) {
+	t.Setenv("BETTERLEAKS_CONFIG", "")
+	t.Setenv("BETTERLEAKS_CONFIG_TOML", `[[rules]]
+id = "key"
+regex = 'key=([a-z]+)'`)
+	cli, out := newTestCLI(t)
+	cli.SetIn(strings.NewReader("alpha\nkey=alpha\nalpha"))
+	cli.SetArgs([]string{"redact", "--whole", "--all-occurrences", "--replacement=[{n}]"})
+	require.NoError(t, cli.Execute())
+	require.Equal(t, "[1]\nkey=[1]\n[1]", out.String())
+	for _, flags := range [][]string{{"--all-occurrences"}, {"--all-occurrences", "--line-buffered"}} {
+		cli, _ := newTestCLI(t)
+		cli.SetArgs(append([]string{"redact"}, flags...))
+		require.Error(t, cli.Execute())
+	}
+}
