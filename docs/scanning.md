@@ -2166,6 +2166,33 @@ producer | betterleaks redact \
   multiline secrets across all read boundaries. Cannot be combined with
   `--line-buffered`.
 
+### Redact all occurrences
+
+Use `--whole --all-occurrences` to replace exact copies of detected secret
+values throughout a complete input, including copies before the first rule
+match and copies without the original detection context. This is opt-in;
+default redaction is unchanged.
+
+```sh
+betterleaks redact --whole --all-occurrences --replacement='[REDACTED_{n}]' session.txt > safe.txt
+```
+
+Matching is case-sensitive and literal, including substrings of unrelated
+text. There is no minimum value length, so short detected values may cause
+substantial over-redaction. Overlapping spans are merged; adjacent spans
+remain separate. Numbered placeholders follow first appearance in the output.
+Encoded or otherwise transformed copies are not guaranteed to be found;
+normal detection and decoding rules still apply. This is not a guarantee
+that all secrets have been removed.
+
+The option requires `--whole` and cannot be used with streaming modes.
+Input is buffered until EOF; memory usage grows with input size and the
+number of matches, so use it for bounded inputs.
+
+In Go, construct a redactor with `redact.New(redact.WithAllOccurrences())`
+and use `String`, `Bytes`, or `Fragment` on a complete message. `Redact` and
+`RedactSource` reject this option.
+
 ### Semantics and exit codes
 
 - The default placeholder is `[REDACTED]`. A `{n}` in the replacement assigns
